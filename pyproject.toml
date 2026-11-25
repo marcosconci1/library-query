@@ -15,11 +15,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=2.3.0"]
+mcp = ["mcp>=2.3.0", "pyjwt[crypto]>=2.10.1"]
 
 [project.scripts]
 library-query = "library_query.cli:main"
 library-query-mcp = "library_query.mcp_server:main"
+library-query-mcp-http = "library_query.mcp_owner:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

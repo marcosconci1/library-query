@@ -77,23 +77,40 @@ def _bounded(records, limit):
     return kept, omitted
 
 
-def create_server(root=None):
-    """Build the stdio MCP server over the bundled fixture (or `root` in tests)."""
+def create_server(root=None, *, token_verifier=None, auth=None, fictional=None):
+    """Build the read-only MCP server over a fixture or configured catalog."""
     from mcp.server.mcpserver import MCPServer
     from mcp.types import ToolAnnotations
 
     from . import browse, errors, inspection
 
+    fictional = root is None if fictional is None else fictional
     fixture = Path(root) if root is not None else fixture_root()
+    catalog = "bundled fictional fixture" if fictional else "configured catalog"
+    browse_guidance = (
+        BROWSE_GUIDANCE if fictional else
+        "Configured catalog. Pass an item's item_id to library_inspect for its catalog "
+        "metadata and attachment references."
+    )
+    unknown_guidance = (
+        UNKNOWN_INSPECT_GUIDANCE if fictional else
+        "Unknown item_id: no catalog item matches. Call library_browse to list the "
+        "available items and their item_id values."
+    )
     server = MCPServer(
         name="library-query",
-        title="Library Query (private demo)",
-        description="Read-only browse and inspect over a bundled fictional fixture library.",
+        title="Library Query (private demo)" if fictional else "Library Query (owner-only)",
+        description=(
+            "Read-only browse and inspect over a bundled fictional fixture library."
+            if fictional else "Read-only browse and inspect over a configured catalog."
+        ),
+        token_verifier=token_verifier,
+        auth=auth,
     )
 
     @server.tool(
         name="library_browse",
-        description="Discover title matches in the bundled fictional fixture's bounded metadata. "
+        description=f"Discover title matches in the {catalog}'s bounded metadata. "
         "Resolve ambiguous titles before selecting works; budget_omitted reports hidden matches.",
         annotations=ToolAnnotations(readOnlyHint=True),
     )
@@ -117,12 +134,13 @@ def create_server(root=None):
             "total_matches": len(result["items"]),
             "budget_omitted": omitted,
             "warnings": result["warnings"][:MAX_WARNINGS],
-            "guidance": BROWSE_GUIDANCE,
+            "guidance": browse_guidance,
         }
 
     @server.tool(
         name="library_inspect",
-        description="Inspect one exact fixture work's bounded catalog metadata and attachment "
+        description=f"Inspect one exact {'fixture' if fictional else 'configured catalog'} work's "
+        "bounded catalog metadata and attachment "
         "references by canonical item-<32 hex> item_id only. Never pass titles or file paths; "
         "call library_browse to discover item IDs.",
         annotations=ToolAnnotations(readOnlyHint=True),
@@ -144,7 +162,7 @@ def create_server(root=None):
                     "schema_version": 1,
                     "item": None,
                     "error": "unknown_item_id",
-                    "guidance": UNKNOWN_INSPECT_GUIDANCE,
+                    "guidance": unknown_guidance,
                 }
             raise
         item = result["item"]
