@@ -156,6 +156,10 @@ def test_public_audience_is_pinned_separately_from_local_metadata():
 
 def test_owner_can_browse_then_inspect(tmp_path):
     root = make_catalog(tmp_path)
+    legacy_dir = root / "Books" / "Orwell_1999_Legacy-Sample"
+    legacy_dir.mkdir()
+    (legacy_dir / "legacy-sample.md").write_text("# Legacy sample\n")
+    (root / "Books" / "flat-example.md").write_text("# Flat example\n")
     app = create_owner_app(settings(), root=root)
 
     async def exercise():
@@ -193,6 +197,26 @@ def test_owner_can_browse_then_inspect(tmp_path):
                         assert inspected["item"]["attachments"] == [
                             {"path": "Books/controlled.md", "role": "source"}
                         ]
+
+                        prior_ids = {ITEM_ID}
+                        for search, path in (
+                            ("Legacy sample", "Books/Orwell_1999_Legacy-Sample/legacy-sample.md"),
+                            ("Flat example", "Books/flat-example.md"),
+                        ):
+                            found = structured(
+                                await session.call_tool("library_browse", {"search": search})
+                            )
+                            assert found["total_matches"] == 1
+                            item_id = found["items"][0]["item_id"]
+                            assert item_id.startswith("catalog-")
+                            assert item_id not in prior_ids
+                            prior_ids.add(item_id)
+                            inspected = structured(
+                                await session.call_tool("library_inspect", {"item_id": item_id})
+                            )
+                            assert inspected["item"]["item_id"] == item_id
+                            assert inspected["item"]["title"] == found["items"][0]["title"]
+                            assert inspected["item"]["attachments"] == [{"path": path, "role": "source"}]
 
     asyncio.run(exercise())
 

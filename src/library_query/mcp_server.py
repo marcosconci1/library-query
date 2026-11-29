@@ -9,6 +9,7 @@ and only then lazily imports the retrieval modules, so the server answers
 solely from its packaged fictional fixture regardless of the caller's
 settings, dotenv, or credentials.
 """
+import hashlib
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from pathlib import Path
 
 FIXTURE_NAME = "private_demo"
 ITEM_ID_PATTERN = r"item-[0-9a-f]{32}"
+CATALOG_ID_PATTERN = r"catalog-[0-9a-f]{32}"
 MAX_SEARCH_CHARS = 200
 MAX_ITEMS = 25
 MAX_ATTACHMENTS = 100
@@ -77,6 +79,18 @@ def _bounded(records, limit):
     return kept, omitted
 
 
+def _catalog_id(item: dict) -> str:
+    """Keep a stable, opaque reference for catalog rows that lack a record ID."""
+    source = item["sources"][0]
+    if item["legacy"]:
+        # Legacy groups are keyed by shelf and item directory in the inventory.
+        identity = "directory:" + "/".join(source.split("/", 2)[:2])
+    else:
+        identity = "file:" + source
+    digest = hashlib.sha256(identity.encode()).hexdigest()
+    return f"catalog-{digest[:32]}"
+
+
 def create_server(root=None, *, token_verifier=None, auth=None, fictional=None):
     """Build the read-only MCP server over a fixture or configured catalog."""
     from mcp.server.mcpserver import MCPServer
@@ -97,6 +111,7 @@ def create_server(root=None, *, token_verifier=None, auth=None, fictional=None):
         "Unknown item_id: no catalog item matches. Call library_browse to list the "
         "available items and their item_id values."
     )
+    valid_ids = ITEM_ID_PATTERN if fictional else f"(?:{ITEM_ID_PATTERN}|{CATALOG_ID_PATTERN})"
     server = MCPServer(
         name="library-query",
         title="Library Query (private demo)" if fictional else "Library Query (owner-only)",
@@ -115,7 +130,7 @@ def create_server(root=None, *, token_verifier=None, auth=None, fictional=None):
         annotations=ToolAnnotations(readOnlyHint=True),
     )
     def library_browse(search: str | None = None) -> dict:
-        """Browse fixture items, optionally filtered by a title/author/subject search."""
+        """Browse items, optionally filtered by a title, author, or subject."""
         if search is not None and (
             not isinstance(search, str) or not search.strip() or len(search) > MAX_SEARCH_CHARS
         ):
@@ -127,6 +142,10 @@ def create_server(root=None, *, token_verifier=None, auth=None, fictional=None):
                 "guidance": "search must be a non-empty string of at most 200 characters",
             }
         result = browse.browse_json(fixture, search.strip() if search else None)
+        if not fictional:
+            for item in result["items"]:
+                if item["item_id"] is None:
+                    item["item_id"] = _catalog_id(item)
         kept, omitted = _bounded(result["items"], MAX_ITEMS)
         return {
             "schema_version": 1,
@@ -141,21 +160,43 @@ def create_server(root=None, *, token_verifier=None, auth=None, fictional=None):
         name="library_inspect",
         description=f"Inspect one exact {'fixture' if fictional else 'configured catalog'} work's "
         "bounded catalog metadata and attachment "
-        "references by canonical item-<32 hex> item_id only. Never pass titles or file paths; "
+        "references by opaque item_id. Never pass titles or file paths; "
         "call library_browse to discover item IDs.",
         annotations=ToolAnnotations(readOnlyHint=True),
     )
     def library_inspect(item_id: str) -> dict:
-        """Return catalog metadata and attachment references for one fixture item."""
-        if not isinstance(item_id, str) or not re.fullmatch(ITEM_ID_PATTERN, item_id):
+        """Return catalog metadata and attachment references for one item."""
+        if not isinstance(item_id, str) or not re.fullmatch(valid_ids, item_id):
             return {
                 "schema_version": 1,
                 "item": None,
                 "error": "invalid_item_id",
-                "guidance": INVALID_INSPECT_GUIDANCE,
+                "guidance": INVALID_INSPECT_GUIDANCE if fictional else
+                "Pass the exact item_id returned by library_browse.",
             }
         try:
-            result = inspection.inspect_item(item_id, fixture)
+            if item_id.startswith("catalog-"):
+                result = browse.browse_json(fixture)
+                matches = [
+                    item for item in result["items"]
+                    if item["item_id"] is None and _catalog_id(item) == item_id
+                ]
+                if len(matches) != 1:
+                    raise errors.LibraryQueryError("target_not_found", "Selected item was not found")
+                item = matches[0]
+                item["item_id"] = item_id
+                item["attachments"] = [
+                    {"path": path, "role": role}
+                    for role, field in (
+                        ("source", "sources"),
+                        ("supplement", "supplements"),
+                        ("note", "notes"),
+                    )
+                    for path in item[field]
+                ]
+                result["item"] = item
+            else:
+                result = inspection.inspect_item(item_id, fixture)
         except errors.LibraryQueryError as exc:
             if exc.category == "target_not_found":
                 return {
