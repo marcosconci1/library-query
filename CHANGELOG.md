@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 — 2026-12-23
+
+### Added
+
+- Read-only stdio MCP demo server (`library-query-mcp`) backed by a bundled synthetic fixture.
+- OAuth-protected owner-only HTTP MCP server (`library-query-mcp-http`) with support for inspecting legacy catalog entries.
+
+### Fixed
+
+- Hermes `library_source` pagination now keeps returned chunk pages contiguous under the response budget, setting `next_offset` to the first omitted offset when a page overflows.
+
 ## 0.5.4 — 2026-11-25
 
 ### Fixed
