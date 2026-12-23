@@ -624,14 +624,17 @@ def handler(scope, command):
             else:
                 records = [metadata(raw["item"])]
                 result, key = {"items": [], "budget_omitted": 0}, "items"
-            for record in records:
+            for index, record in enumerate(records):
                 result[key].append(record)
                 if len(encode(result)) > MAX_RESPONSE - 256:
                     result[key].pop()
+                    if command == "source":
+                        result["budget_omitted"] += len(records) - index
+                        break
                     result["budget_omitted"] += 1
-            # Preserve pagination when the serialization budget drops source descriptors.
+            # Preserve contiguous pagination when the serialization budget drops source descriptors.
             if command == "source" and result["budget_omitted"]:
-                result["next_offset"] = args.get("offset", 0) + len(result[key])
+                result["next_offset"] = args.get("offset", 0) + len(result[key]) if result[key] else None
             return encode(result)
         except Exception as exc:
             reason = str(exc) if type(exc) is ValueError else ""

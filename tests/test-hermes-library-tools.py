@@ -361,3 +361,53 @@ def test_valid_catalogued_control_browse_inspect_and_item_targeted_query(synthet
     assert "Control catalogued book passage" in passage["text"]
     assert query_out["coverage"] == [{"identity": item_id, "returned_evidence_ids": [passage["evidence_id"]]}]
     assert [c[0] for c in synthetic_library.calls] == ["browse", "inspect", "research"]
+
+
+def test_source_page_prefix(monkeypatch):
+    doc_id = "doc_" + "b" * 64
+
+    def make_chunk(chunk_index, section_size):
+        return {
+            "evidence_id": f"ev-{chunk_index}",
+            "chunk_index": chunk_index,
+            "location": {"kind": "page", "value": chunk_index + 1},
+            "section": {"path": "S" * section_size, "start_page": chunk_index + 1},
+        }
+
+    pages = {
+        5: {
+            "document_id": doc_id,
+            "item_ids": [],
+            "total_chunks": 20,
+            "next_offset": 10,
+            "chunks": [
+                make_chunk(5, 4000),
+                make_chunk(6, 4000),
+                make_chunk(7, 5000),
+                make_chunk(8, 20),
+                make_chunk(9, 20),
+            ],
+        },
+        7: {
+            "document_id": doc_id,
+            "item_ids": [],
+            "total_chunks": 20,
+            "next_offset": 9,
+            "chunks": [
+                make_chunk(7, m.MAX_RESPONSE),
+                make_chunk(8, 20),
+            ],
+        },
+    }
+
+    monkeypatch.setattr(m, "call_cli", lambda command, args=None, request=None: pages[args["offset"]])
+
+    out = json.loads(m.handler("test-scope", "source")({"document": doc_id, "offset": 5, "limit": 5}))
+    assert [c["chunk_index"] for c in out["chunks"]] == [5, 6]
+    assert out["budget_omitted"] == 3
+    assert out["next_offset"] == 7
+
+    oversized_first = json.loads(m.handler("test-scope", "source")({"document": doc_id, "offset": 7, "limit": 2}))
+    assert oversized_first["chunks"] == []
+    assert oversized_first["budget_omitted"] == 2
+    assert oversized_first["next_offset"] is None

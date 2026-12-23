@@ -45,7 +45,10 @@ document folder, or pass `--library <folder>` to the installer or to
 
 The plugin adds five tools and the `library-consult` skill. The tools search
 the library, browse works, inspect an item, list a document's chunks, and read
-a passage.
+a passage. When `library_source` hits the response-size budget mid-page, it
+returns only the contiguous prefix that fits, counts the omitted suffix in
+`budget_omitted`, and sets `next_offset` to the first omitted chunk (or `null`
+if the first chunk itself exceeds the budget).
 
 When Hermes is installed, `install.sh` installs and enables the plugin from
 this checkout, then runs its doctor check. To install it manually, run:
